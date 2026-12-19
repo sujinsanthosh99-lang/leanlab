@@ -1,0 +1,15 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {inventory,oee,capacity,pareto,forecast} from './core.js';
+const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-8, a+' != '+b);
+test('EOQ and reorder point agree with hand calculation',()=>{const r=inventory({demand:10000,orderCost:50,holdingCost:4,leadTime:5,days:250,safetyStock:20});close(r.eoq,500);close(r.reorderPoint,220);close(r.orders,20);close(r.annualRelevantCost,2080);});
+test('inventory refuses a zero denominator',()=>assert.throws(()=>inventory({demand:100,orderCost:10,holdingCost:0,leadTime:1,days:20,safetyStock:0})));
+test('OEE is A × P × Q',()=>{const r=oee({planned:100,downtime:20,ideal:1,total:70,good:63});close(r.availability,.8);close(r.performance,.875);close(r.quality,.9);close(r.oee,.63);});
+test('OEE refuses incompatible ideal cycle time or counts',()=>{assert.throws(()=>oee({planned:100,downtime:20,ideal:1,total:100,good:90}));assert.throws(()=>oee({planned:100,downtime:0,ideal:1,total:50,good:60}));});
+test('OEE zero production gives zero',()=>close(oee({planned:100,downtime:100,ideal:1,total:0,good:0}).oee,0));
+test('capacity recognizes parallel machines and bottleneck',()=>{const r=capacity({available:60,demand:90,stations:[{name:'A',cycle:60,machines:2},{name:'B',cycle:60,machines:1}]});close(r.takt,40);close(r.lineCapacity,60);assert.deepEqual(r.bottlenecks,['B']);close(r.gap,-30);});
+test('capacity validates parallel machines',()=>assert.throws(()=>capacity({available:60,demand:20,stations:[{name:'A',cycle:30,machines:1.5}]})));
+test('Pareto combines names, sorts, and includes threshold crossing',()=>{const r=pareto([{name:'A',count:50},{name:'B',count:20},{name:'A',count:10},{name:'C',count:20}]);assert.equal(r.total,100);assert.equal(r.cutoff,2);close(r.details[1].cumulative,.8);});
+test('Pareto rejects all zero counts',()=>assert.throws(()=>pareto([{name:'A',count:0}])));
+test('forecast uses historical one-step estimates and shared periods',()=>{const r=forecast({values:[10,20,30,40],window:2,alpha:.5});close(r.nextMA,35);close(r.nextES,31.25);close(r.maeMA,15);close(r.maeES,16.25);assert.equal(r.rows[0].ma,null);});
+test('forecast validates windows and alpha',()=>{assert.throws(()=>forecast({values:[1,2,3],window:3,alpha:.5}));assert.throws(()=>forecast({values:[1,2,3],window:2,alpha:0}));});
