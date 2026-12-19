@@ -58,3 +58,23 @@ export function forecast({values,window,alpha}) {
   const mae=arr=>arr.slice(w).reduce((s,v,i)=>s+Math.abs(v-y[i+w]),0)/(y.length-w);
   return {nextMA,nextES:smoothed,maeMA:mae(ma),maeES:mae(es),rows:y.map((actual,i)=>({period:i+1,actual,ma:ma[i],es:es[i]}))};
 }
+
+// Approximation to the inverse standard-normal CDF (Abramowitz-Stegun 26.2.23).
+// Accurate to ~0.00045 for moderate tail probabilities.
+function normalQuantile(p) {
+  if (p===0.5) return 0;
+  const tail=Math.min(p,1-p), t=Math.sqrt(-2*Math.log(tail));
+  const z=t-(2.515517+0.802853*t+0.010328*t*t)/(1+1.432788*t+0.189269*t*t+0.001308*t*t*t);
+  return p<0.5?-z:z;
+}
+export function safetyStock({dailyDemand,demandSD,leadDays,leadSD,service}) {
+  const d=number(dailyDemand,'Average daily demand',0);
+  const s=number(demandSD,'Daily demand standard deviation',0);
+  const L=number(leadDays,'Average lead time',0,Infinity,true);
+  const q=number(leadSD,'Lead time standard deviation',0);
+  const p=number(service,'Target cycle service level',50,99.9)/100;
+  const z=normalQuantile(p);
+  const leadDemand=d*L, leadDemandSD=Math.sqrt(L*s*s+d*d*q*q);
+  const buffer=z*leadDemandSD;
+  return {z,leadDemand,leadDemandSD,buffer,reorderPoint:leadDemand+buffer,roundedBuffer:Math.ceil(buffer),roundedReorderPoint:Math.ceil(leadDemand+buffer)};
+}

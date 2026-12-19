@@ -13,3 +13,8 @@ test('Pareto combines names, sorts, and includes threshold crossing',()=>{const 
 test('Pareto rejects all zero counts',()=>assert.throws(()=>pareto([{name:'A',count:0}])));
 test('forecast uses historical one-step estimates and shared periods',()=>{const r=forecast({values:[10,20,30,40],window:2,alpha:.5});close(r.nextMA,35);close(r.nextES,31.25);close(r.maeMA,15);close(r.maeES,16.25);assert.equal(r.rows[0].ma,null);});
 test('forecast validates windows and alpha',()=>{assert.throws(()=>forecast({values:[1,2,3],window:3,alpha:.5}));assert.throws(()=>forecast({values:[1,2,3],window:2,alpha:0}));});
+
+import {safetyStock} from './core.js';
+test('safety stock handles fixed lead time and 95% service',()=>{const r=safetyStock({dailyDemand:100,demandSD:20,leadDays:4,leadSD:0,service:95});assert.ok(Math.abs(r.z-1.645)<.001);assert.ok(Math.abs(r.buffer-65.8)<.05);assert.equal(r.roundedReorderPoint,466);});
+test('safety stock combines demand and lead time variability',()=>{const r=safetyStock({dailyDemand:100,demandSD:20,leadDays:4,leadSD:1,service:95});close(r.leadDemandSD,Math.sqrt(11600));assert.ok(r.buffer>170);});
+test('safety stock supports zero variability and validates service level',()=>{const r=safetyStock({dailyDemand:100,demandSD:0,leadDays:4,leadSD:0,service:95});assert.equal(r.buffer,0);assert.equal(r.roundedReorderPoint,400);assert.throws(()=>safetyStock({dailyDemand:100,demandSD:20,leadDays:4,leadSD:1,service:100}));});
