@@ -1,4 +1,4 @@
-import {inventory, oee, capacity, pareto, forecast, safetyStock} from './core.js';
+import {inventory, oee, capacity, pareto, forecast, safetyStock} from './core.js?v=0.2.0';
 const fmt=(n,d=1)=>Number.isFinite(n)?new Intl.NumberFormat('en',{maximumFractionDigits:d}).format(n):'—';
 const pct=n=>fmt(n*100,1)+'%';
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
