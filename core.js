@@ -1,6 +1,6 @@
 // Pure, dependency-free industrial engineering calculations. Units are documented in the UI.
 function number(v, label, min = 0, max = Infinity, exclusive = false) {
-  if (v === '' || v == null || typeof v === 'boolean') throw new Error(`${label} is required.`);
+  if ((typeof v === 'string' && v.trim() === '') || v == null || typeof v === 'boolean') throw new Error(`${label} is required.`);
   const n = Number(v);
   if (!Number.isFinite(n) || n < min || n > max || (exclusive && n === min)) {
     throw new Error(`${label} must be ${exclusive ? 'greater than' : 'at least'} ${min}${Number.isFinite(max) ? ` and at most ${max}` : ''}.`);
@@ -45,6 +45,15 @@ export function pareto(items) {
   const total=rows.reduce((s,r)=>s+r.count,0); if(!total) throw new Error('At least one count must be greater than zero.');
   let cumulative=0; const details=rows.map(r=>{cumulative+=r.count/total;return {...r,share:r.count/total,cumulative};});
   const cutoff=details.findIndex(r=>r.cumulative>=.8-1e-12)+1; return {total,details,cutoff,priority:details.slice(0,cutoff).map(r=>r.name)};
+}
+// Demand observations must represent equally spaced periods; never silently skip blanks.
+export function parseDemand(text) {
+  if (typeof text !== 'string' || !text.trim()) throw new Error('Enter demand observations.');
+  // Treat a comma followed by a line break as a wrapped list, not an extra period.
+  return text.trim().split(/,[ \t]*\r?\n|,|\r?\n/).map((token,i)=>{
+    if (!token.trim()) throw new Error(`Observation ${i+1} is missing. Enter 0 only if actual demand was zero.`);
+    return number(token.trim(),`Observation ${i+1}`);
+  });
 }
 export function forecast({values,window,alpha}) {
   if (!Array.isArray(values)||values.length<3) throw new Error('Enter at least three demand observations.');

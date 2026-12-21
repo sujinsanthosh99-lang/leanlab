@@ -50,7 +50,7 @@ LeanLab is an educational and preliminary planning tool, not a validated product
 - **OEE:** availability × performance × quality; use consistent ideal cycle time and planned production time. Zero runtime or output yields zero OEE. Performance above 100% triggers an input error to flag inconsistent measurements.
 - **Capacity:** steady-state serial flow; identical parallel machines; no setup, downtime, variability, starvation or blocking. Actual throughput may differ.
 - **Pareto:** count-based prioritization, not proof of root cause or financial impact.
-- **Forecasting:** univariate, non-seasonal methods. Errors compare forecasts on the same historical periods; they are not independent out-of-sample validation.
+- **Forecasting:** univariate, non-seasonal methods. Errors compare forecasts on the same historical periods; they are not independent out-of-sample validation. Historical demand must describe consecutive, equally spaced periods. Missing values are rejected rather than removed; enter zero only when actual demand was zero.
 
 Review each assumption before applying results to operational decisions.
 
