@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- Added ABC inventory classification with configurable cumulative cutoffs, exact decimal tie handling, class totals and CSV exports.
+- Added a regression example from [issue #1](https://github.com/sujinsanthosh99-lang/leanlab/issues/1#issuecomment-8059693821), with tests of all 120 input permutations, cutoff boundaries and input validation.
+- Preserved the existing count-based Pareto calculator.
+
 ## 0.2.1
 
 - Reject missing demand observations instead of silently shifting forecast periods; preserve actual zero demand.

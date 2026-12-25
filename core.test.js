@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {inventory,oee,capacity,pareto,forecast,parseDemand} from './core.js';
+import {inventory,oee,capacity,pareto,forecast,parseDemand,abcClassification} from './core.js';
 const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-8, a+' != '+b);
 test('EOQ and reorder point agree with hand calculation',()=>{const r=inventory({demand:10000,orderCost:50,holdingCost:4,leadTime:5,days:250,safetyStock:20});close(r.eoq,500);close(r.reorderPoint,220);close(r.orders,20);close(r.annualRelevantCost,2080);});
 test('inventory refuses a zero denominator',()=>assert.throws(()=>inventory({demand:100,orderCost:10,holdingCost:0,leadTime:1,days:20,safetyStock:0})));
@@ -43,4 +43,74 @@ test('zero demand stays in its correct period in the forecast',()=>{
   assert.equal(r.rows[1].actual,0);
   close(r.rows[2].ma,50);
   close(r.nextMA,135);
+});
+
+const abcExample = [
+  {name:'Carton',usage:'2600',unitCost:'3'},
+  {name:'Tape',usage:'400',unitCost:'2'},
+  {name:'Pad',usage:'1600',unitCost:'0.50'},
+  {name:'Bag',usage:'2000',unitCost:'0.20'},
+  {name:'Label',usage:'2000',unitCost:'0.10'}
+];
+function* permutations(items) {
+  if (!items.length) { yield []; return; }
+  for (let i=0; i<items.length; i++)
+    for (const rest of permutations(items.filter((_,j)=>j!==i)))
+      yield [items[i],...rest];
+}
+test('ABC issue #1 dataset yields identical classifications and details in all 120 permutations',()=>{
+  const expected=abcClassification({items:abcExample});
+  assert.equal(expected.totalValue,'10000');
+  assert.deepEqual(expected.details.map(r=>[r.name,r.annualValue,r.classification,r.groupStart]),[
+    ['Carton','7800','A',0],['Pad','800','A',.78],['Tape','800','A',.78],
+    ['Bag','400','B',.94],['Label','200','C',.98]
+  ]);
+  assert.deepEqual(expected.summary,[
+    {classification:'A',count:3,value:'9400',share:.94},
+    {classification:'B',count:1,value:'400',share:.04},
+    {classification:'C',count:1,value:'200',share:.02}
+  ]);
+  let count=0;
+  for (const items of permutations(abcExample)) {
+    assert.deepEqual(abcClassification({items}),expected);
+    count++;
+  }
+  assert.equal(count,120);
+});
+const abcRows=values=>values.map((usage,i)=>({name:'SKU '+i,usage,unitCost:1}));
+test('ABC uses exact cutoff boundaries and configurable classes',()=>{
+  const r=abcClassification({items:abcRows([80,15,5])});
+  assert.deepEqual(r.details.map(x=>x.classification),['A','B','C']);
+  const custom=abcClassification({items:abcRows([50,30,20]),aCutoff:50,bCutoff:80});
+  assert.deepEqual(custom.details.map(x=>x.classification),['A','B','C']);
+});
+test('ABC preserves decimal ties without floating point comparison',()=>{
+  const r=abcClassification({items:[{name:'x',usage:3,unitCost:.1},{name:'y',usage:1,unitCost:.3}],aCutoff:50,bCutoff:90});
+  assert.equal(r.totalValue,'0.6');
+  assert.deepEqual(r.details.map(x=>[x.annualValue,x.classification,x.groupStart]),[['0.3','A',0],['0.3','A',0]]);
+});
+test('ABC all-equal and singleton datasets stay in A; zero-value SKUs stay in C',()=>{
+  assert.deepEqual(abcClassification({items:abcRows([1,1,1])}).details.map(x=>x.classification),['A','A','A']);
+  assert.deepEqual(abcClassification({items:abcRows([1,0,0])}).details.map(x=>x.classification),['A','C','C']);
+  assert.deepEqual(abcClassification({items:abcRows([7])}).details.map(x=>x.classification),['A']);
+});
+test('ABC retains exact values at supported decimal precision',()=>{
+  const r=abcClassification({items:[{name:'x',usage:'999999999999.999999',unitCost:'0.000001'}]});
+  assert.equal(r.totalValue,'999999.999999999999');
+  assert.equal(r.details[0].share,1);
+});
+test('ABC rejects missing, invalid, duplicate or zero-total SKU data',()=>{
+  assert.throws(()=>abcClassification({items:[]}),/at least one/);
+  assert.throws(()=>abcClassification({items:abcRows([0,0])}),/greater than zero/);
+  assert.throws(()=>abcClassification({items:[abcExample[0],abcExample[0]]}),/Duplicate SKU/);
+  assert.throws(()=>abcClassification({items:[{...abcExample[0],name:' '}]}),/needs a name/);
+  for (const usage of ['',-1,NaN,Infinity,null,true,'1e3','1.0000001','1000000000000']) {
+    assert.throws(()=>abcClassification({items:[{...abcExample[0],usage}]}),/non-negative decimal/);
+  }
+  assert.throws(()=>abcClassification({items:[{...abcExample[0],unitCost:-1}]}),/non-negative decimal/);
+});
+test('ABC rejects invalid or reversed cutoffs',()=>{
+  for (const [aCutoff,bCutoff] of [[0,95],[80,80],[95,80],[80,100],['',95],[80,-1]]) {
+    assert.throws(()=>abcClassification({items:abcExample,aCutoff,bCutoff}),/cutoff/i);
+  }
 });

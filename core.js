@@ -46,6 +46,61 @@ export function pareto(items) {
   let cumulative=0; const details=rows.map(r=>{cumulative+=r.count/total;return {...r,share:r.count/total,cumulative};});
   const cutoff=details.findIndex(r=>r.cumulative>=.8-1e-12)+1; return {total,details,cutoff,priority:details.slice(0,cutoff).map(r=>r.name)};
 }
+// Exact decimal arithmetic preserves ties and threshold comparisons.
+const ABC_DIGITS = 6;
+const ABC_SCALE = 10n ** BigInt(ABC_DIGITS);
+function abcDecimal(value, label) {
+  const raw = typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
+  if (!/^(?:\d{1,12}(?:\.\d{0,6})?|\.\d{1,6})$/.test(raw))
+    throw new Error(label + ' must be a non-negative decimal with at most 12 whole and 6 fractional digits.');
+  const [whole, frac = ''] = raw.split('.');
+  return BigInt(whole || '0') * ABC_SCALE + BigInt(frac.padEnd(ABC_DIGITS, '0'));
+}
+function exactDecimal(value, digits) {
+  const scale = 10n ** BigInt(digits);
+  const fraction = (value % scale).toString().padStart(digits, '0').replace(/0+$/, '');
+  return (value / scale).toString() + (fraction ? '.' + fraction : '');
+}
+export function abcClassification({items, aCutoff = 80, bCutoff = 95}) {
+  const a = abcDecimal(aCutoff, 'A cutoff'), b = abcDecimal(bCutoff, 'B cutoff');
+  if (a <= 0n || a >= b || b >= 100n * ABC_SCALE)
+    throw new Error('Cutoffs must satisfy 0 < A < B < 100.');
+  if (!Array.isArray(items) || !items.length) throw new Error('Enter at least one SKU.');
+  const seen = new Set();
+  const rows = items.map((item, i) => {
+    const name = typeof item.name === 'string' ? item.name.trim() : '';
+    if (!name) throw new Error('SKU ' + (i + 1) + ' needs a name.');
+    if (seen.has(name)) throw new Error('Duplicate SKU: ' + name + '. Combine its data first.');
+    seen.add(name);
+    const usage = abcDecimal(item.usage, 'Annual usage for ' + name);
+    const unitCost = abcDecimal(item.unitCost, 'Unit cost for ' + name);
+    return {name, usage, unitCost, value: usage * unitCost};
+  }).sort((x, y) => x.value > y.value ? -1 : x.value < y.value ? 1 : x.name < y.name ? -1 : x.name > y.name ? 1 : 0);
+  const total = rows.reduce((sum, row) => sum + row.value, 0n);
+  if (total === 0n) throw new Error('Total annual usage value must be greater than zero.');
+  const ratio = value => Number(value) / Number(total);
+  const money = value => exactDecimal(value, 2 * ABC_DIGITS);
+  const classes = Object.fromEntries(['A', 'B', 'C'].map(c => [c, {count: 0, value: 0n}]));
+  let cumulative = 0n, groupStart = 0n, previousValue = null, classification;
+  const details = rows.map(row => {
+    if (row.value !== previousValue) {
+      groupStart = cumulative;
+      const position = groupStart * 100n * ABC_SCALE;
+      classification = position < total * a ? 'A' : position < total * b ? 'B' : 'C';
+      previousValue = row.value;
+    }
+    cumulative += row.value;
+    classes[classification].count++;
+    classes[classification].value += row.value;
+    return {name: row.name, usage: exactDecimal(row.usage, ABC_DIGITS), unitCost: exactDecimal(row.unitCost, ABC_DIGITS),
+      annualValue: money(row.value), share: ratio(row.value), cumulative: ratio(cumulative),
+      groupStart: ratio(groupStart), classification};
+  });
+  const summary = Object.entries(classes).map(([classification, row]) => ({
+    classification, count: row.count, value: money(row.value), share: ratio(row.value)
+  }));
+  return {totalValue: money(total), details, summary, aCutoff: Number(a) / Number(ABC_SCALE), bCutoff: Number(b) / Number(ABC_SCALE)};
+}
 // Demand observations must represent equally spaced periods; never silently skip blanks.
 export function parseDemand(text) {
   if (typeof text !== 'string' || !text.trim()) throw new Error('Enter demand observations.');
