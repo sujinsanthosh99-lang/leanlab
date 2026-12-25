@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+- Added an SPC and process-capability calculator with individuals/moving-range charts, control-limit signals, and optional specification limits for Cp/Cpk.
+- Added local CSV inputs and downloadable example templates for ABC, line capacity, Pareto, forecasting and SPC.
+- Added tests for quoted CSV fields, UTF-8 BOM, missing periods, numerical validation and SPC reference calculations.
+- Improved README calculator links, spreadsheet workflow instructions and contribution guidance.
+
 ## 0.3.0
 
 - Added ABC inventory classification with configurable cumulative cutoffs, exact decimal tie handling, class totals and CSV exports.

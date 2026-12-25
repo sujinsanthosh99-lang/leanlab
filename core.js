@@ -142,3 +142,93 @@ export function safetyStock({dailyDemand,demandSD,leadDays,leadSD,service}) {
   const buffer=z*leadDemandSD;
   return {z,leadDemand,leadDemandSD,buffer,reorderPoint:leadDemand+buffer,roundedBuffer:Math.ceil(buffer),roundedReorderPoint:Math.ceil(leadDemand+buffer)};
 }
+
+// Parse comma-separated UTF-8 data, including quoted fields and Excel's UTF-8 BOM.
+export function parseCsv(text) {
+  if (typeof text !== 'string' || !text.trim()) throw new Error('Enter CSV data.');
+  const source = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  const rows = [];
+  let row = [], field = '', state = 'plain';
+  const endField = () => { row.push(field.trim()); field = ''; state = 'plain'; };
+  const endRow = () => { endField(); rows.push(row); row = []; };
+  for (let i = 0; i < source.length; i++) {
+    const c = source[i];
+    if (state === 'quoted') {
+      if (c === '"' && source[i+1] === '"') { field += '"'; i++; }
+      else if (c === '"') state = 'closed';
+      else field += c;
+    } else if (c === ',') endField();
+    else if (c === '\n') endRow();
+    else if (state === 'closed') {
+      if (c !== ' ' && c !== '\t') throw new Error('Unexpected character after closing CSV quote.');
+    } else if (c === '"') {
+      if (field.trim()) throw new Error('Unexpected quote in CSV field.');
+      field = ''; state = 'quoted';
+    } else field += c;
+  }
+  if (state === 'quoted') throw new Error('Unclosed quoted CSV field.');
+  if (field !== '' || row.length || state === 'closed' || !source.endsWith('\n')) endRow();
+  return rows;
+}
+export function csvRows(text, columns) {
+  return parseCsv(text).filter(row => !(row.length === 1 && row[0] === '')).map((row,i) => {
+    if (row.length !== columns || row.some(value => value === ''))
+      throw new Error('Row ' + (i+1) + ' must contain ' + columns + ' non-empty CSV values.');
+    return row;
+  });
+}
+export function prepareCsvImport(text, headers, numericColumns) {
+  const rows = parseCsv(text);
+  if (rows[0].length === headers.length && rows[0].every((value,i) => value.toLowerCase() === headers[i].toLowerCase())) rows.shift();
+  if (!rows.length) throw new Error('CSV contains no data rows.');
+  if (rows.length > 1000) throw new Error('Import at most 1,000 rows at a time.');
+  for (const [i,row] of rows.entries()) {
+    if (row.length !== headers.length || row.some(value=>value === ''))
+      throw new Error('CSV data row ' + (i+1) + ' must contain ' + headers.length + ' non-empty values.');
+    for (const col of numericColumns) number(row[col], 'CSV data row ' + (i+1) + ', ' + headers[col], -Infinity);
+  }
+  // Serialize only where quoting is necessary, preserving names containing commas or quotes.
+  const quote = value => /[",\n]/.test(value) ? '"' + value.replaceAll('"','""') + '"' : value;
+  return rows.map(row => row.map(quote).join(', ')).join('\n');
+}
+
+export function parseMeasurements(text) {
+  if (typeof text !== 'string' || !text.trim()) throw new Error('Enter measurements.');
+  return text.trim().split(/,[ \t]*\r?\n|,|\r?\n/).map((token,i) => {
+    if (!token.trim()) throw new Error('Measurement ' + (i+1) + ' is missing.');
+    return number(token.trim(), 'Measurement ' + (i+1), -1e12, 1e12);
+  });
+}
+// I-MR chart: successive individual observations; d2=1.128 and D4=3.267 for ranges of two.
+export function processControl({values, lsl='', usl=''}) {
+  if (!Array.isArray(values) || values.length < 3 || values.length > 1000)
+    throw new Error('Enter 3 to 1,000 consecutive measurements.');
+  const y = values.map((v,i)=>number(v,'Measurement '+(i+1),-1e12,1e12));
+  const mean = y.reduce((s,v)=>s+v,0)/y.length;
+  const ranges = y.slice(1).map((v,i)=>Math.abs(v-y[i]));
+  const mrMean = ranges.reduce((s,v)=>s+v,0)/ranges.length;
+  const sigma = mrMean/1.128;
+  const iLimits = {lower:mean-3*sigma, center:mean, upper:mean+3*sigma};
+  const mrLimits = {lower:0, center:mrMean, upper:3.267*mrMean};
+  const rows = y.map((value,i)=>{
+    const mr=i ? ranges[i-1] : null;
+    return {index:i+1,value,mr,individualSignal:mrMean>0&&(value<iLimits.lower||value>iLimits.upper),
+      rangeSignal:mr!==null&&mr>mrLimits.upper};
+  });
+  const individualSignals=rows.filter(r=>r.individualSignal).length;
+  const rangeSignals=rows.filter(r=>r.rangeSignal).length;
+  const absent = v => v == null || typeof v === 'string' && v.trim() === '';
+  let capability=null, specifications=null;
+  if (!absent(lsl) || !absent(usl)) {
+    if (absent(lsl) || absent(usl)) throw new Error('Enter both specification limits, or leave both blank.');
+    const low=number(lsl,'Lower specification',-1e12,1e12), high=number(usl,'Upper specification',-1e12,1e12);
+    if (!(low<high)) throw new Error('Lower specification must be below upper specification.');
+    specifications={lower:low,upper:high,outside:y.filter(v=>v<low||v>high).length};
+    if (sigma>0) {
+      const cp=(high-low)/(6*sigma), cpk=Math.min(high-mean,mean-low)/(3*sigma);
+      if (!Number.isFinite(cp)||!Number.isFinite(cpk)) throw new Error('Capability cannot be calculated at this numerical precision.');
+      capability={cp,cpk};
+    }
+  }
+  return {mean,mrMean,sigma,iLimits,mrLimits,rows,individualSignals,rangeSignals,specifications,capability};
+}

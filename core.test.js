@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {inventory,oee,capacity,pareto,forecast,parseDemand,abcClassification} from './core.js';
+import {inventory,oee,capacity,pareto,forecast,parseDemand,abcClassification,parseCsv,csvRows,prepareCsvImport,parseMeasurements,processControl} from './core.js';
 const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-8, a+' != '+b);
 test('EOQ and reorder point agree with hand calculation',()=>{const r=inventory({demand:10000,orderCost:50,holdingCost:4,leadTime:5,days:250,safetyStock:20});close(r.eoq,500);close(r.reorderPoint,220);close(r.orders,20);close(r.annualRelevantCost,2080);});
 test('inventory refuses a zero denominator',()=>assert.throws(()=>inventory({demand:100,orderCost:10,holdingCost:0,leadTime:1,days:20,safetyStock:0})));
@@ -113,4 +113,64 @@ test('ABC rejects invalid or reversed cutoffs',()=>{
   for (const [aCutoff,bCutoff] of [[0,95],[80,80],[95,80],[80,100],['',95],[80,-1]]) {
     assert.throws(()=>abcClassification({items:abcExample,aCutoff,bCutoff}),/cutoff/i);
   }
+});
+
+test('CSV parses Excel UTF-8 BOM, CRLF, quoted commas and escaped quotes',()=>{
+  assert.deepEqual(parseCsv('\uFEFFSKU,Annual usage,Unit cost\r\n"Box, large",12,2.5\r\n"12"" tape",3,4\r\n'),[
+    ['SKU','Annual usage','Unit cost'],['Box, large','12','2.5'],['12" tape','3','4']
+  ]);
+  assert.deepEqual(parseCsv('"line 1\nline 2",5'),[['line 1\nline 2','5']]);
+});
+test('CSV imports header or headerless data without changing ordering or precision',()=>{
+  const headers=['SKU','Annual usage','Unit cost'];
+  const input='"Box, large",12,0.100000\n"12"" tape",3,4';
+  for(const text of [input,'sku,ANNUAL USAGE,unit cost\n'+input]){
+    const normalized=prepareCsvImport(text,headers,[1,2]);
+    assert.deepEqual(csvRows(normalized,3),[['Box, large','12','0.100000'],['12" tape','3','4']]);
+    assert.equal(abcClassification({items:csvRows(normalized,3).map(([name,usage,unitCost])=>({name,usage,unitCost}))}).totalValue,'13.2');
+  }
+});
+test('CSV import preserves zero demand and rejects omissions or schema mismatch',()=>{
+  assert.deepEqual(parseDemand(prepareCsvImport('\uFEFFDemand\r\n10\r\n0\r\n5\r\n',['Demand'],[0])),[10,0,5]);
+  for(const input of ['Demand\n10\n\n5','Demand\n10,20','Demand\n','Wrong\n1','Demand\nNaN','Demand\n""\n1']) {
+    assert.throws(()=>prepareCsvImport(input,['Demand'],[0]));
+  }
+  assert.throws(()=>prepareCsvImport(Array(1001).fill('2').join('\n'),['Demand'],[0]),/1,000/);
+});
+test('CSV detects broken quoting rather than silently changing observations',()=>{
+  for(const input of ['"SKU,12,3','"SKU"x,12,3','S"KU,12,3'])assert.throws(()=>parseCsv(input),/quote/i);
+  assert.throws(()=>csvRows('x,,1',3),/non-empty/);
+});
+test('SPC matches a hand-checked I-MR reference dataset',()=>{
+  const result=processControl({values:[49.6,47.6,49.9,51.3,47.8,51.2,52.6,52.4,53.6,52.1]});
+  close(result.mean,50.81);close(result.mrMean,16.9/9);
+  close(result.iLimits.upper,50.81+3*(16.9/9)/1.128);
+  close(result.iLimits.lower,50.81-3*(16.9/9)/1.128);
+  close(result.mrLimits.upper,3.267*16.9/9);
+  assert.equal(result.rows[0].mr,null);close(result.rows[1].mr,2);
+  assert.equal(result.individualSignals,0);assert.equal(result.rangeSignals,0);
+  assert.equal(result.capability,null);
+});
+test('SPC capability uses within-process variation and preserves negative Cpk',()=>{
+  const r=processControl({values:[1,2,3,4,5],lsl:0,usl:6});
+  close(r.sigma,1/1.128);close(r.capability.cp,1.128);close(r.capability.cpk,1.128);
+  const off=processControl({values:[1,2,3,4,5],lsl:6,usl:10});
+  assert.ok(off.capability.cpk<0);assert.equal(off.specifications.outside,5);
+});
+test('SPC flags an exceptional individual and moving range',()=>{
+  const r=processControl({values:[...Array(20).fill(10),20,...Array(20).fill(10)]});
+  assert.equal(r.individualSignals,1);assert.equal(r.rangeSignals,2);
+  assert.equal(r.rows[20].individualSignal,true);assert.equal(r.rows[21].rangeSignal,true);
+});
+test('SPC constant data has undefined capability and no spurious signals',()=>{
+  const r=processControl({values:[0.1,0.1,0.1],lsl:0,usl:1});
+  assert.equal(r.sigma,0);assert.equal(r.capability,null);
+  assert.equal(r.individualSignals,0);assert.equal(r.rangeSignals,0);
+});
+test('SPC rejects missing values and invalid limits, supports negative measurements',()=>{
+  assert.deepEqual(parseMeasurements('-2, 0, 3\n4'),[-2,0,3,4]);
+  for(const s of ['1,,3','1\n\n3','1,Infinity,3',''])assert.throws(()=>parseMeasurements(s));
+  assert.throws(()=>processControl({values:[1,2]}),/3 to 1,000/);
+  assert.throws(()=>processControl({values:[1,2,3],lsl:3,usl:2}),/below/);
+  assert.throws(()=>processControl({values:[1,2,3],lsl:0}),/both/);
 });
